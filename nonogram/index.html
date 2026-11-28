@@ -745,6 +745,14 @@
        finished painting fades them out as its section lines shrink. */
     .tiles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: opacity 1.2s ease-in-out; }
     .pgrid.whole .tiles { opacity: 0; }
+    /* A finished painting made from an artwork can show that artwork
+       (setOriginal): it fades in over the pixels, filling the frame. */
+    .canvas-view .pgrid { position: relative; }
+    .pgrid .orig {
+      position: absolute; inset: 2px; width: calc(100% - 4px); height: calc(100% - 4px);
+      object-fit: cover; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity 0.6s ease-in-out;
+    }
+    .pgrid.show-orig .orig { opacity: 1; }
     .tile-gut { fill: var(--gutter); }
     /* The tiles' outer half-gutters along the painting's edge join its frame. */
     .tile-edge { fill: var(--paint-frame); }
@@ -773,7 +781,7 @@
     .restart .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; }
     .restart .ic { width: 16px; height: 16px; }
     .restart-ask { font-size: 0.88rem; color: var(--muted); }
-    .restart:not(.asking) :is(.restart-ask, #restartNo, #restartYes), .restart.asking #restartBtn { display: none; }
+    .restart:not(.asking) :is(.restart-ask, #restartNo, #restartYes), .restart.asking :is(#restartBtn, #origBtn), .restart .btn[hidden] { display: none; }
 
     /* A solved painting board fades into its true colors, square by square
        from the top left (see revealColors). It covers the whole grid, so
@@ -938,6 +946,7 @@
         <p class="pick-hint" id="pickHint" aria-live="polite">Pick a section</p>
         <div id="pcanvas"></div>
         <div class="restart" id="restartRow">
+          <button class="btn" id="origBtn" hidden><svg class="ic"><use href="#i-image"/></svg><span>Show the painting</span></button>
           <button class="btn" id="restartBtn"><svg class="ic"><use href="#i-refresh"/></svg>Restart painting</button>
           <span class="restart-ask">Clear every color found in this painting?</span>
           <button class="btn" id="restartNo">Cancel</button>
@@ -2273,7 +2282,8 @@
         }
         y += h;
       }
-      return { id: d.id, name: 'Puzzle ' + (num + 1), w: d.w, h: d.h, cols: d.cols, rows: d.rows, pixels, secs };
+      return { id: d.id, name: 'Puzzle ' + (num + 1), w: d.w, h: d.h, cols: d.cols, rows: d.rows, pixels, secs,
+        original: d.original, credit: d.credit };
     }
 
     // A section's pixels as RGBA, keeping only the first `done` channels.
@@ -2680,8 +2690,35 @@
       wrap.appendChild(paintGrid(p, true));
       $('restartRow').classList.remove('asking');
       $('restartBtn').disabled = !hasProgress(p);
+      paint.orig = false;
+      $('origBtn').hidden = !(p.original && done === n);
+      $('origBtn').querySelector('span').textContent = 'Show the painting';
       fitCanvas();
     }
+
+    // A finished painting made from an artwork (paintings.json "original")
+    // can swap its pixels for the artwork itself, credited in the hint. It
+    // goes back to pixels whenever the page is drawn again.
+    function setOriginal(show) {
+      const p = paint && paint.p, grid = $('pcanvas').firstChild;
+      if (!p || !p.original || !grid) return;
+      paint.orig = show;
+      $('origBtn').querySelector('span').textContent = show ? 'Show pixel art' : 'Show the painting';
+      clearTimeout(hintTimer);
+      $('pickHint').textContent = show ? p.credit || '' : 'Painting complete';
+      if (!show) { grid.classList.remove('show-orig'); return; }
+      let img = grid.querySelector('.orig');
+      if (!img) {
+        img = document.createElement('img');
+        img.className = 'orig';
+        img.alt = p.credit || '';
+        img.src = p.original;
+        grid.appendChild(img);
+      }
+      const on = () => requestAnimationFrame(() => { if (paint && paint.orig && img.isConnected) grid.classList.add('show-orig'); });
+      if (img.complete) on(); else img.addEventListener('load', on, { once: true });
+    }
+    $('origBtn').addEventListener('click', () => setOriginal(!(paint && paint.orig)));
 
     // The painting as large as the page allows, below the crumb and hint.
     function fitCanvas() {
@@ -2712,7 +2749,8 @@
       clearTimeout(hintTimer);
       $('pickHint').textContent = text;
       hintTimer = setTimeout(() => {
-        if (view === 'canvas' && paint) $('pickHint').textContent = sectionsDone(paint.p) === paint.p.secs.length ? 'Painting complete' : 'Pick a section';
+        if (view === 'canvas' && paint) $('pickHint').textContent = sectionsDone(paint.p) === paint.p.secs.length
+          ? (paint.orig ? paint.p.credit || '' : 'Painting complete') : 'Pick a section';
       }, 2500);
     }
 

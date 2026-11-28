@@ -1,12 +1,19 @@
 """Builds nonogram/paintings.json, the painting puzzles.
 
-Usage (Pillow required):
-    python3 nonogram/tools/build_paintings.py <textures dir> nonogram/paintings.json
+Usage:
+    python3 nonogram/tools/build_paintings.py [<textures dir>] nonogram/paintings.json
 
-<textures dir> holds the painting textures as downloaded from the Minecraft
-Wiki (https://minecraft.wiki/w/Category:Painting_textures), for example
-"Meditative_(texture)_JE1_BE1.png". They are mostly 10x nearest-neighbor
-upscales; each is shrunk back to its native art (16 pixels per block).
+A painting's pixels come from one of two places:
+- 'art': a JSON file in tools/art/ saved by tools/pixel-art.html (w, h and
+  base64 RGB pixels). Needs nothing else. Its title, artist and year become
+  the puzzle's "credit", and originals/<id>.jpg, when present (made by
+  tools/fetch_original.py), its "original", shown by "Show the painting".
+- 'name': a Minecraft painting texture in <textures dir>, as downloaded from
+  the Minecraft Wiki (https://minecraft.wiki/w/Category:Painting_textures),
+  for example "Meditative_(texture)_JE1_BE1.png". They are mostly 10x
+  nearest-neighbor upscales; each is shrunk back to its native art (16 pixels
+  per block); Pillow required. Without <textures dir>, these paintings reuse
+  the pixels already in the output file (matched by id), which are the same.
 
 Each painting in PAINTINGS is cut into sections (cols and rows are section
 widths and heights, in pixels, summing to the painting's size), and each
@@ -19,10 +26,11 @@ neighbors, until it can. So every board has one solution, reachable
 without guessing, and the picture changes as little as possible.
 """
 import sys, os, json, base64
-from PIL import Image
 
 # Puzzle N in the game is the Nth entry. Sections run left to right, then
 # top to bottom. Keep sides at 16 or less so boards fit on a phone.
+ART = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'art')
+
 PAINTINGS = [
     {'id': 'p1', 'name': 'Meditative', 'cols': [16], 'rows': [8, 8]},
     {'id': 'p2', 'name': 'Graham', 'cols': [16], 'rows': [11, 11, 10]},
@@ -32,6 +40,12 @@ PAINTINGS = [
     {'id': 'p6', 'name': 'Dennis', 'cols': [12, 12, 12, 12], 'rows': [16, 16, 16]},
     {'id': 'p7', 'name': 'Donkey Kong', 'cols': [16, 16, 16, 16], 'rows': [12, 12, 12, 12]},
     {'id': 'p8', 'name': 'Burning Skull', 'cols': [16, 16, 16, 16], 'rows': [16, 16, 16, 16]},
+    # Johannes Wilhjelm, 1910 (public domain), from Wikimedia Commons.
+    {'id': 'p9', 'name': 'Skagens gamle kirke. Nat', 'art': 'skagens-gamle-kirke.json',
+     'cols': [15] * 7, 'rows': [15] * 5},
+    # Vincent van Gogh, 1888 (public domain), National Gallery of Art via Wikimedia Commons.
+    {'id': 'p10', 'name': 'Farmhouse in Provence', 'art': 'farmhouse-in-provence.json',
+     'cols': [15] * 7, 'rows': [15, 15, 15, 15, 10, 10]},
 ]
 
 def solve_line(clue, cells):
@@ -147,6 +161,7 @@ def to_hex_bits(b):
 def native(path):
     """The texture at its native size: the largest factor it is an exact
     nearest-neighbor upscale by."""
+    from PIL import Image
     im = Image.open(path).convert('RGB')
     w, h = im.size
     px = im.load()
@@ -165,15 +180,54 @@ def find_texture(folder, name):
     raise SystemExit('no texture for ' + name + ' in ' + folder)
 
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def art_extras(p):
+    """credit and original for a painting made from an artwork."""
+    if 'art' not in p:
+        return {}
+    with open(os.path.join(ART, p['art'])) as f:
+        d = json.load(f)
+    credit = d.get('name') or p['name']
+    if d.get('artist'): credit += ' by ' + d['artist']
+    if d.get('year'): credit += ', ' + d['year']
+    out = {'credit': credit}
+    if os.path.exists(os.path.join(ROOT, 'originals', p['id'] + '.jpg')):
+        out['original'] = 'originals/' + p['id'] + '.jpg'
+    return out
+
+
+def source_pixels(p, folder, old):
+    """(w, h, px) for a painting, px[x, y] an (r, g, b) tuple."""
+    if 'art' in p:
+        with open(os.path.join(ART, p['art'])) as f:
+            d = json.load(f)
+        W, H, raw = d['w'], d['h'], base64.b64decode(d['pixels'])
+    elif folder:
+        im = native(find_texture(folder, p['name']))
+        return im.size + (im.load(),)
+    elif p['id'] in old:
+        d = old[p['id']]
+        W, H, raw = d['w'], d['h'], base64.b64decode(d['pixels'])
+    else:
+        raise SystemExit('%s needs the textures folder' % p['name'])
+    if len(raw) != W * H * 3:
+        raise SystemExit('%s: %d bytes of pixels for %dx%d' % (p['name'], len(raw), W, H))
+    return W, H, {(i % W, i // W): tuple(raw[i * 3:i * 3 + 3]) for i in range(W * H)}
+
+
 def main():
-    folder, out = sys.argv[1], sys.argv[2]
+    folder, out = (sys.argv[1], sys.argv[2]) if len(sys.argv) > 2 else (None, sys.argv[1])
+    old = {}
+    if os.path.exists(out):
+        with open(out) as f:
+            old = {d['id']: d for d in json.load(f)['puzzles']}
     puzzles = []
     for p in PAINTINGS:
-        im = native(find_texture(folder, p['name']))
-        W, H = im.size
+        W, H, px = source_pixels(p, folder, old)
         if sum(p['cols']) != W or sum(p['rows']) != H:
             raise SystemExit('%s is %dx%d; its sections cover %dx%d' % (p['name'], W, H, sum(p['cols']), sum(p['rows'])))
-        px = im.load()
         secs, total_flips = [], 0
         y0 = 0
         for sh in p['rows']:
@@ -192,7 +246,7 @@ def main():
         pixels = bytes(v for y in range(H) for x in range(W) for v in px[x, y])
         puzzles.append({'id': p['id'], 'source': p['name'], 'w': W, 'h': H,
                         'cols': p['cols'], 'rows': p['rows'],
-                        'pixels': base64.b64encode(pixels).decode(), 'boards': secs})
+                        'pixels': base64.b64encode(pixels).decode(), 'boards': secs, **art_extras(p)})
         print('%s: %dx%d, %d sections, %d squares flipped' % (p['name'], W, H, len(secs), total_flips))
     with open(out, 'w') as f:
         json.dump({'version': 1, 'puzzles': puzzles}, f, separators=(',', ':'))

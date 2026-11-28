@@ -6,6 +6,14 @@ change a player would notice, grouped under the time it was pushed live (US Cent
 
 ## Unreleased
 
+## 2026-11-28
+
+### 17:26
+
+- Two new paintings: Puzzle 9 and Puzzle 10, made from public domain artworks, with 35 and 42 sections.
+- A finished painting made from an artwork has a Show the painting button that fades the real
+  artwork in over the pixel art, with its title and artist; Show pixel art switches back.
+
 ## 2026-11-27
 
 ### 22:23
