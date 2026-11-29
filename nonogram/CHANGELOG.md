@@ -8,6 +8,10 @@ change a player would notice, grouped under the time it was pushed live (US Cent
 
 ## 2026-11-28
 
+### 19:38
+
+- The light on a hovered filled square is softer, and on light fill colors the square darkens slightly instead.
+
 ### 19:34
 
 - Hovering over a filled square lights it up in its rounded tile shape.

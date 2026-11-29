@@ -464,16 +464,20 @@
     .cell.x:not(.growing) { background-color: transparent; }
     .cell.x .piece { fill: var(--gutter); transition: fill 0.08s; }
     .cell.x.hl .piece { fill: color-mix(in srgb, var(--accent) 12%, var(--gutter)); }
-    /* The filled square under the pointer (.hov, see setHover) lightens in
-       its own rounded tile shape, above its piece, fading like the row and
-       column highlight. Not while it grows in, and not on touch screens,
-       which have no hover (so phones don't carry an extra layer per fill). */
+    /* The filled square under the pointer (.hov, see setHover) changes a
+       little in its own rounded tile shape, above its piece, fading like the
+       row and column highlight: a dark fill lightens, a light one (OKLCH
+       lightness 0.7 or more) darkens, so it shows on every accent. Not while
+       it grows in, and not on touch screens, which have no hover (so phones
+       don't carry an extra layer per fill). */
     @media (hover: hover) {
       .cell.f:not(.growing)::before {
         content: ""; position: absolute; inset: calc(var(--gut) / 2); z-index: 1; pointer-events: none;
-        border-radius: var(--rad); background: #fff; opacity: 0; transition: opacity 0.08s;
+        border-radius: var(--rad); opacity: 0; transition: opacity 0.08s;
+        background: #fff; /* without relative colors */
+        background: oklch(from var(--accent) clamp(0, (0.7 - l) * 1000, 1) 0 0); /* white or black */
       }
-      .cell.f.hov:not(.growing)::before { opacity: 0.25; }
+      .cell.f.hov:not(.growing)::before { opacity: 0.1; }
     }
     /* Completed-line wave: a lighter color sweeps along the line outward from
        the cell just placed, with no change in size so joined shapes stay
