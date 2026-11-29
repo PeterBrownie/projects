@@ -464,6 +464,17 @@
     .cell.x:not(.growing) { background-color: transparent; }
     .cell.x .piece { fill: var(--gutter); transition: fill 0.08s; }
     .cell.x.hl .piece { fill: color-mix(in srgb, var(--accent) 12%, var(--gutter)); }
+    /* The filled square under the pointer (.hov, see setHover) lightens in
+       its own rounded tile shape, above its piece, fading like the row and
+       column highlight. Not while it grows in, and not on touch screens,
+       which have no hover (so phones don't carry an extra layer per fill). */
+    @media (hover: hover) {
+      .cell.f:not(.growing)::before {
+        content: ""; position: absolute; inset: calc(var(--gut) / 2); z-index: 1; pointer-events: none;
+        border-radius: var(--rad); background: #fff; opacity: 0; transition: opacity 0.08s;
+      }
+      .cell.f.hov:not(.growing)::before { opacity: 0.25; }
+    }
     /* Completed-line wave: a lighter color sweeps along the line outward from
        the cell just placed, with no change in size so joined shapes stay
        whole. Fills lighten; other tiles take an accent tint. The light on
@@ -549,7 +560,7 @@
     .cell.mfade.x .piece { transition: fill 0.5s ease; }
     .cell.m.x .xl, .cell.mfade.x .xl { stroke: var(--danger); }
     .cell.m.f::after, .cell.mfade.f::after {
-      content: ""; position: absolute; inset: calc(var(--gut) / 2); pointer-events: none;
+      content: ""; position: absolute; inset: calc(var(--gut) / 2); z-index: 2; pointer-events: none; /* above the hover light */
       border-radius: var(--rad);
       box-shadow: inset 0 0 0 2px var(--danger), inset 0 0 0 4px var(--cell);
     }
@@ -1399,7 +1410,7 @@
       els.grid.appendChild(frag);
       els.grid.insertAdjacentHTML('beforeend', '<div class="waves" aria-hidden="true"></div>');
       wavesEl = els.grid.lastChild;
-      hoverR = hoverC = -1; geom = null;
+      hoverR = hoverC = -1; hoverI = null; geom = null;
       waves = []; cancelAnimationFrame(waveFrame); waveFrame = 0;
 
       for (let i = 0; i < w * h; i++) paintCell(i);
@@ -2953,10 +2964,15 @@
     }
 
     // Only the lines entering or leaving the highlight are touched.
-    let hoverR = -1, hoverC = -1;
+    let hoverR = -1, hoverC = -1, hoverI = null;
     // A finished board (solved or lost) highlights nothing.
     function setHover(i) {
       if (game.status !== 'playing') i = null;
+      if (i !== hoverI) { // the square itself (.hov), which only filled squares show
+        if (hoverI !== null && cellEls[hoverI]) cellEls[hoverI].classList.remove('hov');
+        if (i !== null) cellEls[i].classList.add('hov');
+        hoverI = i;
+      }
       const { w, h } = game;
       const r = i === null ? -1 : Math.floor(i / w), c = i === null ? -1 : i % w;
       if (r === hoverR && c === hoverC) return;

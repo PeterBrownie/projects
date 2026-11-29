@@ -8,6 +8,10 @@ change a player would notice, grouped under the time it was pushed live (US Cent
 
 ## 2026-11-28
 
+### 19:34
+
+- Hovering over a filled square lights it up in its rounded tile shape.
+
 ### 17:26
 
 - Two new paintings: Puzzle 9 and Puzzle 10, made from public domain artworks, with 35 and 42 sections.
