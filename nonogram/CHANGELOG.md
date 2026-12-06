@@ -6,6 +6,19 @@ change a player would notice, grouped under the time it was pushed live (US Cent
 
 ## Unreleased
 
+## 2026-12-05
+
+### 18:20
+
+- Four new paintings, Puzzles 3 to 6, made from public domain artworks (three by Claude Monet, one by
+  Georges Gaudion), with 35, 20, 20 and 20 sections. Each has Show the painting once finished.
+- Each painting section is now one board instead of a red, a green and a blue board. The board
+  draws on all of the section's colors at once, so it shows its real shapes, and solving it fades
+  the section straight into full color. Sections already finished in all three colors stay finished;
+  partly finished sections start over.
+- The eight Minecraft paintings are gone; the two artwork paintings are now Puzzle 1 and Puzzle 2,
+  with their progress kept.
+
 ## 2026-11-28
 
 ### 19:38

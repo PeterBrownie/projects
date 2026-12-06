@@ -8,9 +8,9 @@
 <!--
   Turns an image (public domain art) into pixel-art versions for nonogram
   paintings. Everything runs in the page; nothing is uploaded.
-  Outputs: a native-size PNG named "<Title>_(pixel).png" (the build script,
-  tools/build_paintings.py, finds textures by "<Name>_(" ), a 10x PNG to look
-  at, and a JSON file with the pixels, palette, size and section cuts.
+  Outputs: a native-size PNG named "<Title>_(pixel).png", a 10x PNG to look
+  at, and a JSON file with the pixels, palette, size and section cuts. The
+  JSON goes in tools/art/; tools/build_paintings.py builds the puzzle from it.
 -->
 <style>
   :root {
@@ -27,9 +27,6 @@
     --ink: #1c1c22;
     --shade: rgba(20, 20, 30, 0.55);
     --danger: #d92d20;
-    --ch-r: #e5484d;
-    --ch-g: #2f9e5b;
-    --ch-b: #3e63dd;
     --shadow: 0 6px 24px rgba(20, 20, 30, 0.10);
     color-scheme: light;
   }
@@ -48,9 +45,6 @@
       --ink: #e8e8f0;
       --shade: rgba(0, 0, 0, 0.6);
       --danger: #ff5d52;
-      --ch-r: #ff6369;
-      --ch-g: #3dd68c;
-      --ch-b: #7b93ff;
       --shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
       color-scheme: dark;
     }
@@ -143,11 +137,14 @@
   input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
   .pal { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
   .pal span { width: 22px; height: 22px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
-  .boards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 8px; }
+  .boards { display: grid; grid-template-columns: minmax(0, 360px); gap: 10px; margin-top: 8px; }
   .boards figure { margin: 0; display: grid; gap: 4px; }
   .boards canvas { width: 100%; height: auto; image-rendering: pixelated; border-radius: 4px; display: block; }
-  .boards figcaption { font-size: 0.76rem; color: var(--muted); display: flex; gap: 6px; align-items: center; font-variant-numeric: tabular-nums; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .boards figcaption { font-size: 0.76rem; color: var(--muted); display: flex; gap: 6px; align-items: center; justify-content: space-between; font-variant-numeric: tabular-nums; }
+  /* Difficulty colors (diffColor): green easy, yellow, red hard. */
+  .legend { display: inline-flex; align-items: center; gap: 6px; }
+  .boards.ungraded .legend { opacity: 0.4; }
+  .legend i { width: 72px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, hsl(120 70% 74%), hsl(60 70% 74%), hsl(0 70% 74%)); }
   .note { font-size: 0.78rem; color: var(--muted); margin: 8px 0 0; }
   .sub { margin-top: 18px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
@@ -575,33 +572,198 @@
     const ok = cands.filter(c => c[2] >= 0.2 && c[2] <= 0.8);
     return (ok.length ? ok : cands).reduce((a, b) => b[0] > a[0] ? b : a)[1];
   }
-  function channelBoards(r) {
+  // A section's board: its pixels in OKLab, placed along their principal
+  // axis (the direction its colors differ most: light/dark, hue, or both),
+  // split at Otsu's threshold, the darker side filled. Returns the bits,
+  // each square's value (0-1, filled side high) and the threshold, or null
+  // when flat.
+  function sectionBoard(px) {
+    const n = px.length / 3, lab = new Float64Array(n * 3), m = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      linToLab(LIN[px[i * 3]], LIN[px[i * 3 + 1]], LIN[px[i * 3 + 2]], lab, i * 3);
+      for (let c = 0; c < 3; c++) m[c] += lab[i * 3 + c] / n;
+    }
+    const cov = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++)
+      cov[a][b] += (lab[i * 3 + a] - m[a]) * (lab[i * 3 + b] - m[b]) / n;
+    let v = [1, 0, 0];
+    for (let it = 0; it < 100; it++) {
+      const u = cov.map(row => row[0] * v[0] + row[1] * v[1] + row[2] * v[2]), norm = Math.hypot(...u);
+      if (norm < 1e-12) return null;
+      v = u.map(x => x / norm);
+    }
+    const proj = [];
+    for (let i = 0; i < n; i++) proj.push((lab[i * 3] - m[0]) * v[0] + (lab[i * 3 + 1] - m[1]) * v[1] + (lab[i * 3 + 2] - m[2]) * v[2]);
+    const lo = Math.min(...proj), hi = Math.max(...proj);
+    if (hi - lo < 1e-6) return null;
+    const sv = proj.map(x => (x - lo) / (hi - lo)), t = otsu(sv);
+    let bits = sv.map(x => x > t ? 1 : 0), on = 0, nOn = 0, off = 0, nOff = 0;
+    bits.forEach((b, i) => { if (b) { on += lab[i * 3]; nOn++; } else { off += lab[i * 3]; nOff++; } });
+    if (nOn && nOff && on / nOn > off / nOff) return { bits: bits.map(b => 1 - b), s: sv.map(x => 1 - x), t: 1 - t };
+    return { bits, s: sv, t };
+  }
+
+  // ---------- Line solver, flips and difficulty (as in build_paintings.py) ----------
+  // What one line's clue and known squares (1 filled, 0 empty, -1 unknown)
+  // force: the same per square, or -1. Null when the line can't fit.
+  function solveLine(clue, cells) {
+    const n = cells.length, k = clue.length, zeros = new Int32Array(n + 1);
+    for (let i = 0; i < n; i++) zeros[i + 1] = zeros[i] + (cells[i] === 0 ? 1 : 0);
+    const canBlock = (i, L) => i + L <= n && zeros[i + L] - zeros[i] === 0 && (i + L === n || cells[i + L] !== 1);
+    const S = Array.from({ length: n + 2 }, () => new Uint8Array(k + 1));
+    S[n][k] = S[n + 1][k] = 1;
+    for (let i = n - 1; i >= 0; i--) for (let j = k; j >= 0; j--) {
+      let ok = cells[i] !== 1 && S[i + 1][j];
+      if (!ok && j < k && canBlock(i, clue[j])) ok = S[i + clue[j] + 1][j + 1];
+      S[i][j] = ok ? 1 : 0;
+    }
+    if (!S[0][0]) return null;
+    const Rr = Array.from({ length: n + 2 }, () => new Uint8Array(k + 1)), cf = new Uint8Array(n), ce = new Uint8Array(n);
+    Rr[0][0] = 1;
+    for (let i = 0; i < n; i++) for (let j = 0; j <= k; j++) {
+      if (!Rr[i][j] || !S[i][j]) continue;
+      if (cells[i] !== 1 && S[i + 1][j]) { ce[i] = 1; Rr[i + 1][j] = 1; }
+      if (j < k && canBlock(i, clue[j])) {
+        const e = i + clue[j];
+        if (S[e + 1][j + 1]) { for (let q = i; q < e; q++) cf[q] = 1; if (e < n) ce[e] = 1; Rr[e + 1][j + 1] = 1; }
+      }
+    }
+    return Array.from(cells, (_, i) => cf[i] && !ce[i] ? 1 : ce[i] && !cf[i] ? 0 : -1);
+  }
+  function clueOf(line) {
+    const out = []; let run = 0;
+    for (const v of line) { if (v) run++; else if (run) { out.push(run); run = 0; } }
+    if (run) out.push(run);
+    return out;
+  }
+  const rowLine = (g, w, r) => Array.from({ length: w }, (_, c) => g[r * w + c]);
+  const colLine = (g, w, h, c) => Array.from({ length: h }, (_, r) => g[r * w + c]);
+  function boardClues(w, h, b) {
+    return { rows: Array.from({ length: h }, (_, r) => clueOf(rowLine(b, w, r))), cols: Array.from({ length: w }, (_, c) => clueOf(colLine(b, w, h, c))) };
+  }
+  // Squares a line-by-line solver leaves undecided (empty = solvable).
+  function unknowns(w, h, b) {
+    const { rows, cols } = boardClues(w, h, b), g = new Array(w * h).fill(-1);
+    const dr = new Uint8Array(h).fill(1), dc = new Uint8Array(w).fill(1);
+    let prog = true;
+    while (prog) {
+      prog = false;
+      for (let r = 0; r < h; r++) {
+        if (!dr[r]) continue;
+        dr[r] = 0;
+        const line = rowLine(g, w, r), res = solveLine(rows[r], line);
+        for (let c = 0; c < w; c++) if (line[c] === -1 && res[c] !== -1) { g[r * w + c] = res[c]; dc[c] = 1; prog = true; }
+      }
+      for (let c = 0; c < w; c++) {
+        if (!dc[c]) continue;
+        dc[c] = 0;
+        const line = colLine(g, w, h, c), res = solveLine(cols[c], line);
+        for (let r = 0; r < h; r++) if (line[r] === -1 && res[r] !== -1) { g[r * w + c] = res[r]; dr[r] = 1; prog = true; }
+      }
+    }
+    const out = [];
+    for (let i = 0; i < w * h; i++) if (g[i] === -1) out.push(i);
+    return out;
+  }
+  // The builder's nudge: flips the squares nearest the threshold (favoring
+  // ones that then agree with their neighbors) until the board solves
+  // without guessing. Changes b in place; returns the flips, or -1 if it gave up.
+  function makeSolvable(w, h, b, sv, t) {
+    const cost = i => {
+      const r = Math.floor(i / w), c = i % w, nb = [];
+      if (r) nb.push(b[i - w]); if (r < h - 1) nb.push(b[i + w]); if (c) nb.push(b[i - 1]); if (c < w - 1) nb.push(b[i + 1]);
+      const agree = nb.filter(x => x !== b[i]).length / nb.length;
+      return Math.abs(sv[i] - t) + 0.12 * (1 - 2 * agree);
+    };
+    let unk = unknowns(w, h, b), flips = 0;
+    while (unk.length) {
+      const U = unk.length, keyed = unk.map(i => [cost(i), i]).sort((a, c) => a[0] - c[0]);
+      let best = null;
+      for (const [, i] of keyed.slice(0, 24)) {
+        b[i] ^= 1;
+        const u2 = unknowns(w, h, b).length;
+        b[i] ^= 1;
+        if (u2 < U) {
+          const score = (U - u2) / (Math.max(cost(i), 0) + 0.05);
+          if (!best || score > best[0]) best = [score, i];
+        }
+      }
+      const i = best ? best[1] : keyed[0][1];
+      b[i] ^= 1; flips++;
+      unk = unknowns(w, h, b);
+      if (flips > Math.floor(w * h / 3)) return -1;
+    }
+    if (!b.some(x => x)) b.fill(1);
+    return flips;
+  }
+  // How hard a solvable board is, from a line-by-line solve in rounds
+  // (every row and column against the board as the round began):
+  //  - opening: the share of squares the clues give on their own (round 1)
+  //  - rounds: how many times rows and columns must hand work to each other
+  // score (0 easy, 1 hard) = half (1 - opening) + half log(rounds) / log(16),
+  // rounds capped at 16. On this site's first paintings' 77 boards it ran
+  // from 0.14 to 0.92, median 0.55.
+  function difficulty(w, h, b) {
+    const { rows, cols } = boardClues(w, h, b);
+    let g = new Array(w * h).fill(-1), rounds = 0, opening = 0;
+    for (;;) {
+      rounds++;
+      const ng = g.slice();
+      let prog = false;
+      for (let r = 0; r < h; r++) {
+        const line = rowLine(g, w, r), res = solveLine(rows[r], line);
+        for (let c = 0; c < w; c++) if (line[c] === -1 && res[c] !== -1) { ng[r * w + c] = res[c]; prog = true; }
+      }
+      for (let c = 0; c < w; c++) {
+        const line = colLine(g, w, h, c), res = solveLine(cols[c], line);
+        for (let r = 0; r < h; r++) if (line[r] === -1 && res[r] !== -1) { ng[r * w + c] = res[r]; prog = true; }
+      }
+      g = ng;
+      if (rounds === 1) opening = g.filter(x => x !== -1).length / (w * h);
+      if (!prog || !g.includes(-1)) break;
+    }
+    const score = 0.5 * (1 - opening) + 0.5 * (rounds <= 1 ? 0 : Math.min(1, Math.log(rounds) / Math.log(16)));
+    return { score, rounds, opening };
+  }
+  const diffName = sc => sc < 0.35 ? 'easy' : sc < 0.6 ? 'medium' : 'hard';
+  // Green (easy) through yellow to red (hard), light enough to read ink on.
+  const diffColor = sc => 'hsl(' + Math.round(120 * (1 - Math.min(1, Math.max(0, sc)))) + ' 70% 74%)';
+  // grade: also make each board solvable and score it (the slow part).
+  // Without it, the raw boards, and no scores. Graded results are kept on
+  // the result, so redraws don't grade again.
+  function paintingBoards(r, grade) {
+    if (grade && r.graded && r.graded.maxSec === S.maxSec) return r.graded;
     const cols = cuts(r.W, S.maxSec), rows = cuts(r.H, S.maxSec);
-    const masks = [0, 1, 2].map(() => new Uint8Array(r.W * r.H));
-    let flat = 0, boards = 0;
+    const mask = new Uint8Array(r.W * r.H), secs = [];
+    let flat = 0, boards = 0, flips = 0, failed = 0;
     let y0 = 0;
     for (const sh of rows) {
       let x0 = 0;
       for (const sw of cols) {
-        for (let ch = 0; ch < 3; ch++) {
-          boards++;
-          const vals = [];
-          for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) vals.push(r.rgba[((y0 + y) * r.W + x0 + x) * 4 + ch]);
-          const lo = Math.min(...vals), hi = Math.max(...vals);
-          let bits;
-          if (hi === lo) { bits = vals.map(() => 1); flat++; }
-          else {
-            const s = vals.map(v => (v - lo) / (hi - lo)), t = otsu(s);
-            bits = s.map(v => v > t ? 1 : 0);
-          }
-          let i = 0;
-          for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) masks[ch][(y0 + y) * r.W + x0 + x] = bits[i++];
+        boards++;
+        const px = [];
+        for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+          const o = ((y0 + y) * r.W + x0 + x) * 4;
+          px.push(r.rgba[o], r.rgba[o + 1], r.rgba[o + 2]);
         }
+        const sb = sectionBoard(px);
+        let bits, d;
+        if (!sb) { bits = new Array(sw * sh).fill(1); flat++; }
+        else {
+          bits = sb.bits;
+          if (grade) { const f = makeSolvable(sw, sh, bits, sb.s, sb.t); if (f < 0) failed++; else flips += f; }
+        }
+        d = !grade ? { score: null } : unknowns(sw, sh, bits).length ? { score: 1, rounds: 0, opening: 0, stuck: true } : difficulty(sw, sh, bits);
+        secs.push({ x: x0, y: y0, w: sw, h: sh, ...d });
+        let i = 0;
+        for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) mask[(y0 + y) * r.W + x0 + x] = bits[i++];
         x0 += sw;
       }
       y0 += sh;
     }
-    return { masks, flat, boards, cols, rows };
+    const out = { mask, secs, flat, flips, failed, boards, cols, rows, graded: grade };
+    if (grade) r.graded = { ...out, maxSec: S.maxSec };
+    return out;
   }
 
   // ---------- Drawing ----------
@@ -665,7 +827,7 @@
     });
   }
   function renderDetail() {
-    const r = S.res[S.sel], v = S.variants[S.sel], nb = channelBoards(r);
+    const r = S.res[S.sel], v = S.variants[S.sel], nb = paintingBoards(r, !S.sliding);
     $('selName').textContent = v.name;
     $('selMeta').textContent = r.W + ' × ' + r.H + ' · ' + r.pal.length + ' colors';
     const k = Math.max(1, Math.floor(768 / Math.max(r.W, r.H)));
@@ -680,31 +842,56 @@
     });
 
     const bx = $('boards');
-    if (!bx.children.length) ['Red', 'Green', 'Blue'].forEach((n, i) => {
+    if (!bx.children.length) {
       const f = document.createElement('figure');
-      f.innerHTML = '<canvas></canvas><figcaption><span class="dot" style="background:var(--ch-' + 'rgb'[i] + ')"></span><span></span></figcaption>';
+      f.innerHTML = '<canvas></canvas><figcaption><span></span><span class="legend">Easy <i></i> Hard</span></figcaption>';
       bx.appendChild(f);
-    });
-    const ink = cssVar('--ink'), cell = cssVar('--cell'), kb = Math.max(2, Math.floor(240 / Math.max(r.W, r.H)));
-    nb.masks.forEach((m, ch) => {
-      const cv = bx.children[ch].querySelector('canvas');
-      cv.width = r.W * kb; cv.height = r.H * kb;
-      const c = cv.getContext('2d');
-      let on = 0;
-      for (let i = 0; i < m.length; i++) {
-        on += m[i];
-        c.fillStyle = m[i] ? ink : cell;
-        c.fillRect((i % r.W) * kb, Math.floor(i / r.W) * kb, kb, kb);
-      }
-      drawLines(c, r.W, r.H, kb, nb.cols, nb.rows, false, true);
-      bx.children[ch].querySelector('figcaption span:last-child').textContent =
-        ['Red', 'Green', 'Blue'][ch] + ' · ' + Math.round(on / m.length * 100) + '% filled';
-    });
-    $('boardNote').textContent = nb.boards + ' boards in ' + nb.cols.length * nb.rows.length + ' sections. ' +
-      (nb.flat ? nb.flat + (nb.flat === 1 ? ' board is' : ' boards are') + ' one flat color, so it would be solid filled. ' : '') +
-      'The builder may flip a few squares so every board solves without guessing.';
-
-    // Controls
+      // Hovering a section names its difficulty.
+      const cv = f.querySelector('canvas');
+      cv.addEventListener('mousemove', e => {
+        const nb = S.boardsShown;
+        if (!nb) return;
+        const rc = cv.getBoundingClientRect(), x = (e.clientX - rc.left) / rc.width * nb.W, y = (e.clientY - rc.top) / rc.height * nb.H;
+        const k = nb.secs.findIndex(q => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h);
+        const q = nb.secs[k];
+        cv.title = !q ? '' : !nb.graded ? 'Not graded yet' : q.stuck ? 'Section ' + (k + 1) + ': can’t be made solvable'
+          : 'Section ' + (k + 1) + ': ' + diffName(q.score) + ' (' + Math.round(q.score * 100) + '/100) · ' +
+            Math.round(q.opening * 100) + '% from the clues alone · ' + q.rounds + (q.rounds === 1 ? ' round' : ' rounds');
+      });
+    }
+    // Filled squares in ink; empty ones in their section's difficulty color.
+    const ink = '#1c1c22', kb = Math.max(2, Math.floor(360 / Math.max(r.W, r.H)));
+    const m = nb.mask, cv = bx.children[0].querySelector('canvas');
+    S.boardsShown = { ...nb, W: r.W, H: r.H };
+    cv.width = r.W * kb; cv.height = r.H * kb;
+    const c = cv.getContext('2d');
+    let on = 0;
+    for (const q of nb.secs) {
+      c.fillStyle = nb.graded ? diffColor(q.score) : '#e4e3de';
+      c.fillRect(q.x * kb, q.y * kb, q.w * kb, q.h * kb);
+    }
+    c.fillStyle = ink;
+    for (let i = 0; i < m.length; i++) {
+      on += m[i];
+      if (m[i]) c.fillRect((i % r.W) * kb, Math.floor(i / r.W) * kb, kb, kb);
+    }
+    drawLines(c, r.W, r.H, kb, nb.cols, nb.rows, false, true);
+    bx.children[0].querySelector('figcaption span').textContent = Math.round(on / m.length * 100) + '% filled';
+    bx.classList.toggle('ungraded', !nb.graded);
+    if (!nb.graded) {
+      $('boardNote').textContent = nb.boards + ' boards, one per section. Difficulty is graded when you let go of the slider.';
+      return renderControls(v);
+    }
+    const count = n => nb.secs.filter(q => !q.stuck && diffName(q.score) === n).length;
+    const avg = nb.secs.reduce((t, q) => t + q.score, 0) / nb.secs.length;
+    $('boardNote').textContent = nb.boards + ' boards, one per section: ' + count('easy') + ' easy, ' + count('medium') + ' medium, ' +
+      count('hard') + ' hard (average ' + Math.round(avg * 100) + '/100; hover a section for details). ' +
+      (nb.flat ? nb.flat + (nb.flat === 1 ? ' section is' : ' sections are') + ' one flat color, so its board is solid filled. ' : '') +
+      (nb.failed ? nb.failed + (nb.failed === 1 ? ' section' : ' sections') + ' couldn’t be made solvable; the build would stop. ' : '') +
+      (nb.flips ? nb.flips + (nb.flips === 1 ? ' square was' : ' squares were') + ' flipped so every board solves without guessing, as the builder does.' : '');
+    renderControls(v);
+  }
+  function renderControls(v) {
     document.querySelectorAll('[data-k]').forEach(el => { el.value = v[el.dataset.k]; });
     $('v-colors').textContent = v.colors;
     $('v-dither').textContent = v.method === 'mode' ? 'smooth only' : v.dither + '%';
@@ -724,7 +911,7 @@
       .map(([v, n]) => n > 1 ? v + ' ×' + n : '' + v).join(', ');
     const n = c.length * r.length;
     $('shapeInfo').textContent = W + ' × ' + H + ' pixels · ' + c.length + ' × ' + r.length + ' = ' + n +
-      (n === 1 ? ' section' : ' sections') + ', ' + n * 3 + ' boards · columns ' + runs(c) + '; rows ' + runs(r);
+      (n === 1 ? ' section' : ' sections') + ' · columns ' + runs(c) + '; rows ' + runs(r);
     const cr = cropRect(), el = $('crop');
     el.style.left = cr.x / S.img.width * 100 + '%'; el.style.top = cr.y / S.img.height * 100 + '%';
     el.style.width = cr.w / S.img.width * 100 + '%'; el.style.height = cr.h / S.img.height * 100 + '%';
@@ -829,10 +1016,11 @@
   });
   stage.addEventListener('pointermove', e => {
     if (!drag) return;
+    S.sliding = true;
     S.cx = drag.cx + (e.clientX - drag.x) / drag.w; S.cy = drag.cy + (e.clientY - drag.y) / drag.h;
     update('all');
   });
-  const endDrag = () => { if (drag) { drag = null; stage.classList.remove('grabbing'); update('all'); } };
+  const endDrag = () => { if (drag) { drag = null; S.sliding = false; stage.classList.remove('grabbing'); update('all'); } };
   stage.addEventListener('pointerup', endDrag); stage.addEventListener('pointercancel', endDrag);
   stage.addEventListener('wheel', e => {
     e.preventDefault();
@@ -852,6 +1040,13 @@
   $('aspect').onchange = e => { S.aspect = e.target.value; update('all'); };
   $('zoom').oninput = e => { S.zoom = e.target.value / 100; update('all'); };
   $('secSeg').querySelector('[data-v="15"]').setAttribute('aria-pressed', 'true');
+
+  // While a slider moves, boards show ungraded (grading is slow); letting
+  // go fires 'change', which grades. Keyboard steps fire both at once.
+  document.querySelectorAll('input[type=range]').forEach(el => {
+    el.addEventListener('input', () => { S.sliding = true; });
+    el.addEventListener('change', () => { S.sliding = false; update('view'); });
+  });
 
   // ---------- Variant controls ----------
   document.querySelectorAll('[data-k]').forEach(el => el.addEventListener('input', () => {

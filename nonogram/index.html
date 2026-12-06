@@ -50,9 +50,6 @@
       --major-line: #b3b0a7; /* gutters every 5 cells */
       --major-fill: color-mix(in srgb, var(--accent) 70%, #000); /* the same gutters where they run through a fill */
       --size: 32px;
-      --ch-r: #e5484d; /* the red, green and blue boards' markers */
-      --ch-g: #2f9e5b;
-      --ch-b: #3e63dd;
       --paint-frame: #8a877e; /* a painting's outer frame and section lines */
       color-scheme: light;
     }
@@ -75,7 +72,6 @@
       --shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
       --accent: var(--a-dark);
       --accent-ink: #14141b;
-      --ch-r: #ff6369; --ch-g: #3dd68c; --ch-b: #7b93ff;
       --paint-frame: #050508;
       color-scheme: dark;
     }
@@ -84,7 +80,7 @@
         --bg: #14141b; --surface: #1d1d27; --surface-2: #262633; --cap: #1c1c26; --cap-line: #0e0e14; --text: #e8e8f0;
         --muted: #9696a8; --faint: #5c5c70; --line: #30303f; --line-strong: #6c6c85;
         --cell: #1f1f2b; --gutter: #111118; --major-line: #34344a; --cross: #6e6e85; --danger: #ff5d52; --accent: var(--a-dark);
-        --accent-ink: #14141b; --ch-r: #ff6369; --ch-g: #3dd68c; --ch-b: #7b93ff; --paint-frame: #050508; color-scheme: dark;
+        --accent-ink: #14141b; --paint-frame: #050508; color-scheme: dark;
       }
     }
 
@@ -695,13 +691,6 @@
     }
     .crumb b { color: var(--text); font-weight: 650; }
     .crumb-info { display: inline-flex; align-items: center; gap: 8px; }
-    /* One dot per color channel: filled once found, ringed for the board in play. */
-    .chans { display: inline-flex; gap: 5px; }
-    .chan { width: 11px; height: 11px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--faint); transition: background-color 0.3s, box-shadow 0.3s; }
-    .chan.c0 { --c: var(--ch-r); } .chan.c1 { --c: var(--ch-g); } .chan.c2 { --c: var(--ch-b); }
-    .chan.done { background: var(--c); box-shadow: none; }
-    .chan.now { box-shadow: inset 0 0 0 2.5px var(--c); }
-
     .paint { flex-direction: column; align-items: center; width: 100%; flex-shrink: 0; }
     .gallery-view, .canvas-view { flex-direction: column; align-items: center; gap: 14px; width: 100%; }
     .paint-title { margin: 0; font-size: 1.15rem; }
@@ -729,9 +718,8 @@
 
     /* A painting as its grid of sections, sized by their pixel counts. The
        grid's background shows through the gaps as the section lines. Each
-       section's canvas is its pixels at 1:1, scaled up without smoothing;
-       pixels from channels not yet found are black, and a section with
-       none found is blank. */
+       section's canvas is its pixels at 1:1, scaled up without smoothing,
+       once solved; an unsolved section is blank. */
     .pgrid {
       display: grid; gap: var(--pg-gap, 2px); padding: var(--pg-gap, 2px);
       background: var(--gutter); border-radius: 6px; width: 100%;
@@ -785,8 +773,6 @@
       position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 4px;
       font-size: 0.75rem; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none;
     }
-    /* Over a section that already shows color, the dots sit on a small plate. */
-    .sec-tag .chans { padding: 4px 6px; border-radius: 9px; background: var(--surface); }
     .sec-lock { flex-direction: column; background: color-mix(in srgb, var(--surface) 72%, transparent); color: var(--text); }
     .sec-lock .ic { width: 16px; height: 16px; }
     .sec.nope { animation: shake 0.32s ease; }
@@ -2220,19 +2206,18 @@
     // ── Paintings ─────────────────────────────────────────────────
     // Puzzles cut from paintings (paintings.json, built by
     // tools/build_paintings.py). Each painting is split into sections,
-    // often not square, and each section is three boards: its red, green
-    // and blue channels, contrast-stretched to two tones, in that order.
-    // Solving a board fades it into that channel's true values, mixed with
-    // the channels found before it, so a section ends in full color.
-    // Running out of lives locks every board of the section for LOCK_MS.
+    // often not square, and each section is one board: its pixels split
+    // in two by their main color contrast. Solving it fades the board into
+    // the section's true colors. Running out of lives locks the section
+    // for LOCK_MS.
     // Progress lives in localStorage under PAINT_KEY:
-    //   { puzzles: { [id]: { [section]: { done, cur, lock, times } } }, at }
-    // done counts channels found (0-3), cur is the board in progress, lock
-    // is when a lock ends (ms), times are solve times, and at is the page
-    // the player was on (gallery, a painting's canvas, or a section's board).
+    //   { v, puzzles: { [id]: { [section]: { done, cur, lock, times } } }, at, whole }
+    // done is 1 once the section is solved, cur is the board in progress,
+    // lock is when a lock ends (ms), times are solve times, and at is the
+    // page the player was on (gallery, a painting's canvas, or a section's board).
     const PAINT_KEY = 'nonogram.paintings';
+    const PAINT_V = 2;
     const LOCK_MS = 20 * 60 * 1000;
-    const CHANNELS = ['Red', 'Green', 'Blue'];
     const REVEAL_DELAY = 350;  // ms after the solve before the colors come in
     const REVEAL_STEP = 30;    // ms of delay per square along the diagonal
     const REVEAL_FADE = 450;   // ms each square takes to fade in
@@ -2245,9 +2230,35 @@
 
     const paintProg = (() => {
       const s = load(PAINT_KEY, null);
-      return s && typeof s === 'object' && s.puzzles && typeof s.puzzles === 'object' ? s : { puzzles: {}, at: null };
+      if (!(s && typeof s === 'object' && s.puzzles && typeof s.puzzles === 'object')) return { v: PAINT_V, puzzles: {}, at: null };
+      if (s.v !== PAINT_V) { migratePaint(s); save(PAINT_KEY, s); }
+      return s;
     })();
+    // Progress from before version 2, when a section was three boards (red,
+    // green and blue) and done counted those found (0-3). A section with all
+    // three found stays solved; any other starts over, keeping only a lock
+    // still running. A board in progress was a color board, so it goes.
+    // Runs again on data without v, such as a write from a tab still open
+    // on the old page, which is still in the old form.
+    function migratePaint(s) {
+      for (const pid of Object.keys(s.puzzles)) {
+        const secs = s.puzzles[pid];
+        if (!secs || typeof secs !== 'object') { delete s.puzzles[pid]; continue; }
+        for (const k of Object.keys(secs)) {
+          const o = secs[k] || {}, n = { done: 0 };
+          if (o.done >= 3) {
+            n.done = 1;
+            if (Array.isArray(o.times) && o.times.length) n.times = [o.times.reduce((a, b) => a + b, 0)];
+          } else if (o.lock > Date.now()) n.lock = o.lock;
+          secs[k] = n;
+        }
+      }
+      // A board in progress is gone, so return to its painting instead.
+      if (s.at && s.at.view === 'play') s.at = { view: 'canvas', pid: s.at.pid };
+      s.v = PAINT_V;
+    }
     const savePaint = () => save(PAINT_KEY, paintProg);
+    const solved = (info) => info.done >= 1;
     function secInfo(pid, k) { const p = paintProg.puzzles[pid]; return (p && p[k]) || { done: 0 }; }
     function secProg(pid, k) {
       const p = paintProg.puzzles[pid] || (paintProg.puzzles[pid] = {});
@@ -2261,7 +2272,8 @@
 
     function loadPaintings() {
       if (!paintLoad) {
-        paintLoad = fetch('paintings.json')
+        // ?v: the version of its format, so a cached copy of the old one isn't used.
+        paintLoad = fetch('paintings.json?v=' + PAINT_V)
           .then((r) => (r.ok ? r.json() : Promise.reject(new Error('paintings.json'))))
           .then((d) => (paintings = d.puzzles.map(decodePainting)))
           .catch((e) => { paintLoad = null; throw e; });
@@ -2269,8 +2281,8 @@
       return paintLoad;
     }
 
-    // pixels: RGB bytes, row by row. boards: per section, one hex string
-    // per channel, 4 squares a digit, row by row (1 filled).
+    // pixels: RGB bytes, row by row. boards: per section, one hex string,
+    // 4 squares a digit, row by row (1 filled).
     function decodePainting(d, num) {
       const bin = atob(d.pixels), pixels = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) pixels[i] = bin.charCodeAt(i);
@@ -2279,20 +2291,11 @@
       for (const h of d.rows) {
         let x = 0;
         for (const w of d.cols) {
-          const boards = d.boards[secs.length].map((hx) => {
-            const bits = [];
-            for (const ch of hx) { const v = parseInt(ch, 16); bits.push(v >> 3 & 1, v >> 2 & 1, v >> 1 & 1, v & 1); }
-            return bits.slice(0, w * h);
-          });
-          const clues = boards.map((b) => cluesFor(w, h, b));
-          // Clue room shared by the section's three boards, so moving on to
-          // the next color keeps the board's layout.
+          const bits = [];
+          for (const ch of d.boards[secs.length]) { const v = parseInt(ch, 16); bits.push(v >> 3 & 1, v >> 2 & 1, v >> 1 & 1, v & 1); }
+          const board = bits.slice(0, w * h), clues = cluesFor(w, h, board);
           const most = (lines) => Math.max(1, ...lines.map((l) => l.length));
-          secs.push({
-            x, y, w, h, boards, clues,
-            slots: Math.max(2, ...clues.map((c) => most(c.rows))),
-            colSlots: Math.max(3, ...clues.map((c) => most(c.cols))),
-          });
+          secs.push({ x, y, w, h, board, clues, slots: Math.max(2, most(clues.rows)), colSlots: Math.max(3, most(clues.cols)) });
           x += w;
         }
         y += h;
@@ -2301,21 +2304,21 @@
         original: d.original, credit: d.credit };
     }
 
-    // A section's pixels as RGBA, keeping only the first `done` channels.
-    function sectionRGBA(p, s, done) {
+    // A section's pixels as RGBA.
+    function sectionRGBA(p, s) {
       const out = new Uint8ClampedArray(s.w * s.h * 4);
       for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
         const src = ((s.y + y) * p.w + s.x + x) * 3, dst = (y * s.w + x) * 4;
-        for (let ch = 0; ch < 3; ch++) out[dst + ch] = ch < done ? p.pixels[src + ch] : 0;
+        for (let ch = 0; ch < 3; ch++) out[dst + ch] = p.pixels[src + ch];
         out[dst + 3] = 255;
       }
       return out;
     }
     function drawSection(cv, p, s, done) {
       cv.width = s.w; cv.height = s.h;
-      if (!done) return; // nothing found yet: blank
+      if (!done) return; // not solved yet: blank
       const ctx = cv.getContext('2d'), img = ctx.createImageData(s.w, s.h);
-      img.data.set(sectionRGBA(p, s, done));
+      img.data.set(sectionRGBA(p, s));
       ctx.putImageData(img, 0, 0);
     }
     // A section's tiles: one path, the gutters, with a hole for each square
@@ -2342,9 +2345,7 @@
       return '<svg class="tiles" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-hidden="true">' +
         '<path class="tile-gut" fill-rule="evenodd" d="' + d + '"/>' + (edge ? '<path class="tile-edge" d="' + edge + '"/>' : '') + '</svg>';
     }
-    const chanDots = (done, now) => '<span class="chans">' + [0, 1, 2].map((c) =>
-      '<i class="chan c' + c + (c < done ? ' done' : c === now ? ' now' : '') + '"></i>').join('') + '</span>';
-    const sectionsDone = (p) => p.secs.filter((s, k) => secInfo(p.id, k).done >= 3).length;
+    const sectionsDone = (p) => p.secs.filter((s, k) => solved(secInfo(p.id, k))).length;
     // Finished, and its section lines already shrunk away (paintProg.whole).
     const isWhole = (p) => !!(paintProg.whole && paintProg.whole[p.id]) && sectionsDone(p) === p.secs.length;
 
@@ -2363,21 +2364,20 @@
         const info = secInfo(p.id, k), el = document.createElement(interactive ? 'button' : 'div');
         el.className = 'sec';
         const cv = document.createElement('canvas');
-        drawSection(cv, p, s, info.done);
+        drawSection(cv, p, s, solved(info));
         el.appendChild(cv);
         if (tiles) el.insertAdjacentHTML('beforeend', tileSvg(s, secEdges(p, s)));
         if (interactive) {
           el.type = 'button';
-          const left = lockLeft(info), started = info.done > 0 || (info.cur && info.cur.started);
+          const left = lockLeft(info);
           el.classList.toggle('locked', left > 0);
-          el.classList.toggle('complete', info.done >= 3);
+          el.classList.toggle('complete', solved(info));
           let label = 'Section ' + (k + 1) + ', ' + s.w + ' by ' + s.h;
           if (left) {
             el.insertAdjacentHTML('beforeend', '<span class="sec-lock"><svg class="ic"><use href="#i-lock"/></svg><span class="lt">' + fmt(left + 999) + '</span></span>');
             label += ', locked';
-          } else if (info.done < 3) {
-            el.insertAdjacentHTML('beforeend', '<span class="sec-tag">' + (started ? chanDots(info.done, info.done) : s.w + '×' + s.h) + '</span>');
-            label += ', ' + CHANNELS[info.done].toLowerCase() + ' next';
+          } else if (!solved(info)) {
+            el.insertAdjacentHTML('beforeend', '<span class="sec-tag">' + s.w + '×' + s.h + '</span>');
           } else label += ', complete';
           el.setAttribute('aria-label', label);
           el.addEventListener('click', () => pickSection(p, k, el));
@@ -2523,7 +2523,7 @@
     function sectionGhost(p, k) {
       const g = document.createElement('div'), cv = document.createElement('canvas');
       g.className = 'sec';
-      drawSection(cv, p, p.secs[k], secInfo(p.id, k).done);
+      drawSection(cv, p, p.secs[k], solved(secInfo(p.id, k)));
       g.appendChild(cv);
       g.insertAdjacentHTML('beforeend', tileSvg(p.secs[k], secEdges(p, p.secs[k])));
       return g;
@@ -2546,7 +2546,7 @@
       return { left: a.left, top: a.top, width: b.right - a.left, height: b.bottom - a.top };
     }
     const tileRad = () => parseFloat(getComputedStyle(els.board).getPropertyValue('--size')) * 0.18 + 'px';
-    // A section's labels (size, dots, lock) wait for its ghost to land, then fade in.
+    // A section's labels (size, lock) wait for its ghost to land, then fade in.
     const fadeTags = (root, delay) => root.querySelectorAll('.sec-tag, .sec-lock').forEach((t) => fadeIn(t, delay));
 
     // ── The pages themselves (no animation) ──
@@ -2592,7 +2592,7 @@
 
     // Restart painting: every section back to blank. A lock still running
     // stays, so restarting can't be used to skip one.
-    const hasProgress = (p) => p.secs.some((s, k) => { const i = secInfo(p.id, k); return i.done > 0 || (i.cur && i.cur.started); });
+    const hasProgress = (p) => p.secs.some((s, k) => { const i = secInfo(p.id, k); return solved(i) || (i.cur && i.cur.started); });
     function setRestart(asking) {
       const row = $('restartRow');
       if (row.classList.contains('asking') === asking) return;
@@ -2634,7 +2634,7 @@
       const g = $('gallery');
       g.innerHTML = '';
       paintings.forEach((p) => {
-        const n = p.secs.length, found = p.secs.reduce((t, s, k) => t + Math.min(3, secInfo(p.id, k).done), 0);
+        const n = p.secs.length, found = sectionsDone(p);
         const b = document.createElement('button');
         b.className = 'pcard';
         const thumb = document.createElement('div');
@@ -2645,9 +2645,9 @@
         thumb.appendChild(grid);
         b.appendChild(thumb);
         b.insertAdjacentHTML('beforeend',
-          '<span class="name">' + p.name + (sectionsDone(p) === n ? '<svg class="ic"><use href="#i-check"/></svg>' : '') + '</span>' +
-          '<span class="bar"><i style="width:' + (100 * found) / (3 * n) + '%"></i></span>');
-        b.setAttribute('aria-label', p.name + ', ' + n + ' sections, ' + found + ' of ' + 3 * n + ' colors found');
+          '<span class="name">' + p.name + (found === n ? '<svg class="ic"><use href="#i-check"/></svg>' : '') + '</span>' +
+          '<span class="bar"><i style="width:' + (100 * found) / n + '%"></i></span>');
+        b.setAttribute('aria-label', p.name + ', ' + found + ' of ' + n + ' sections done');
         b.dataset.pid = p.id;
         b.addEventListener('click', () => openCanvas(p, grid));
         g.appendChild(b);
@@ -2774,7 +2774,7 @@
     // time, lives and controls fade in around it.
     function pickSection(p, k, el) {
       const info = secInfo(p.id, k), left = lockLeft(info);
-      if (left || info.done >= 3) {
+      if (left || solved(info)) {
         hint(left ? 'Locked for ' + fmt(left + 999) + '. Try another section.' : 'That section is done.');
         if (left) { el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); }
         return;
@@ -2813,22 +2813,17 @@
       fadeIn($('restartRow'), 80);
     }
 
-    // Opens the section's next board (or the one in progress).
+    // Opens the section's board (resuming one in progress).
     function playSection(p, k) {
       const s = p.secs[k], info = secProg(p.id, k);
-      if (info.done >= 3 || lockLeft(info)) { showCanvas(p); return; }
-      const ch = info.done, cur = info.cur;
-      const resume = cur && cur.ch === ch && typeof cur.state === 'string' && cur.state.length === s.w * s.h;
-      // The next color of the same section eases from the board before.
-      const from = view === 'play' && game && game.w === s.w && game.h === s.h ? {
-        size: parseFloat(getComputedStyle(els.board).getPropertyValue('--size')),
-        w: els.rowclues.getBoundingClientRect().width,
-      } : null;
+      if (solved(info) || lockLeft(info)) { showCanvas(p); return; }
+      const cur = info.cur;
+      const resume = cur && typeof cur.state === 'string' && cur.state.length === s.w * s.h;
       leaveGame();
       paint = { p, k };
       game = {
-        kind: 'paint', pid: p.id, sec: k, ch, w: s.w, h: s.h, slots: s.slots, colSlots: s.colSlots,
-        sol: s.boards[ch].slice(), clues: s.clues[ch],
+        kind: 'paint', pid: p.id, sec: k, w: s.w, h: s.h, slots: s.slots, colSlots: s.colSlots,
+        sol: s.board.slice(), clues: s.clues,
         state: resume ? cur.state.split('').map(Number) : new Array(s.w * s.h).fill(0),
         mistakes: resume ? cur.mistakes || [] : [], autoX: resume ? cur.autoX || [] : [],
         lives: resume ? cur.lives : MAX_LIVES, elapsed: resume ? cur.elapsed || 0 : 0,
@@ -2838,14 +2833,13 @@
       setView('play');
       playCrumb();
       paintProg.at = { view: 'play', pid: p.id, sec: k };
-      render(from);
+      render();
       persist();
     }
 
     function playCrumb() {
-      const { p, k } = paint, found = game.status === 'won' ? game.ch + 1 : game.ch;
-      setCrumb(p.name, '<span>Section ' + (k + 1) + ' of ' + p.secs.length + '</span>' + chanDots(found, game.status === 'won' ? -1 : game.ch) +
-        '<b>' + (found >= 3 ? 'Complete' : CHANNELS[game.ch] + (game.status === 'won' ? ' done' : '')) + '</b>');
+      const { p, k } = paint;
+      setCrumb(p.name, '<span>Section ' + (k + 1) + ' of ' + p.secs.length + '</span>' + (game.status === 'won' ? '<b>Complete</b>' : ''));
     }
 
     // The painting board's part of persist: its progress, kept per section.
@@ -2853,7 +2847,7 @@
       const info = secProg(game.pid, game.sec);
       if (game.status === 'playing') {
         info.cur = {
-          ch: game.ch, state: game.state.join(''), mistakes: game.mistakes, autoX: game.autoX,
+          state: game.state.join(''), mistakes: game.mistakes, autoX: game.autoX,
           lives: game.lives, elapsed: Math.round(currentElapsed()), started: game.started,
         };
       } else delete info.cur;
@@ -2862,7 +2856,7 @@
 
     function paintWon() {
       const info = secProg(game.pid, game.sec);
-      info.done = game.ch + 1;
+      info.done = 1;
       delete info.cur;
       (info.times || (info.times = [])).push(Math.round(currentElapsed()));
       savePaint();
@@ -2880,29 +2874,15 @@
 
     function paintBanner() {
       const p = paint.p;
-      if (game.status === 'won') {
-        const left = 2 - game.ch;
-        els.bannerText.textContent = left ? left + ' more color' + (left > 1 ? 's' : '') + ' left for this section'
-          : sectionsDone(p) === p.secs.length ? 'Painting complete' : 'Section complete';
-        $('bannerNew').textContent = left ? 'Next: ' + CHANNELS[game.ch + 1] : 'Back to painting';
-      } else {
-        els.bannerText.textContent = 'Locked for ' + LOCK_MS / 60000 + ' minutes';
-        $('bannerNew').textContent = 'Back to painting';
-      }
-    }
-    function paintBannerAction() {
-      if (game.status === 'won' && game.ch < 2) {
-        // The next color: the solved board fades away over the new one.
-        finishFlight();
-        shownParts().forEach((el) => cloneOut(el, 360));
-        playSection(paint.p, paint.k);
-      } else exitToCanvas();
+      els.bannerText.textContent = game.status !== 'won' ? 'Locked for ' + LOCK_MS / 60000 + ' minutes'
+        : sectionsDone(p) === p.secs.length ? 'Painting complete' : 'Section complete';
+      $('bannerNew').textContent = 'Back to painting';
     }
 
-    // The solved board fades into its colors: the channels found so far at
-    // their true values, every square (filled or not) its own pixel, square
-    // by square along the diagonals from the top left. A canvas over the
-    // grid, drawn each frame, keeps it one element however big the board.
+    // The solved board fades into the section's true colors, every square
+    // (filled or not) its own pixel, square by square along the diagonals
+    // from the top left. A canvas over the grid, drawn each frame, keeps it
+    // one element however big the board.
     function revealColors() {
       const { w, h } = game, s = paint.p.secs[game.sec];
       const cv = document.createElement('canvas');
@@ -2911,7 +2891,7 @@
       cv.setAttribute('aria-hidden', 'true');
       els.grid.appendChild(cv);
       const ctx = cv.getContext('2d'), img = ctx.createImageData(w, h);
-      img.data.set(sectionRGBA(paint.p, s, game.ch + 1));
+      img.data.set(sectionRGBA(paint.p, s));
       const t0 = performance.now() + (reduceMotion.matches ? 0 : REVEAL_DELAY);
       const frame = (now) => {
         if (!cv.isConnected) return;
@@ -3433,7 +3413,7 @@
     });
     els.lives.addEventListener('click', addLife);
     $('newBtn').addEventListener('click', () => newGame());
-    $('bannerNew').addEventListener('click', () => (game.kind === 'paint' ? paintBannerAction() : newGame()));
+    $('bannerNew').addEventListener('click', () => (game.kind === 'paint' ? exitToCanvas() : newGame()));
     $('paintBtn').addEventListener('click', () => openGallery());
     $('randomBtn').addEventListener('click', () => backToRandom());
     // Pressed down as the result is about to open: the overlay would swallow the release, so cancel it now.
